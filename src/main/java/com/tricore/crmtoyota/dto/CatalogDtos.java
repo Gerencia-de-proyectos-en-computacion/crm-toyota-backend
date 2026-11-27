@@ -27,8 +27,17 @@ public final class CatalogDtos {
             @NotNull @DecimalMin("0.01") BigDecimal salePriceIgv,
             @NotNull @PositiveOrZero Integer currentStock,
             @NotNull @PositiveOrZero Integer minStock,
-            List<CompatibilitySpec> compatibilities
-    ) {}
+            List<CompatibilitySpec> compatibilities,
+            Long automaticLaborRateId
+    ) {
+        // Compatibilidad con clientes anteriores: null conserva la asociación; 0 la elimina.
+        public PartRequest(String sku, String oemReferenceCode, PartBrand brand, String name,
+                           String category, String compatibleSummary, BigDecimal salePriceIgv,
+                           Integer currentStock, Integer minStock, List<CompatibilitySpec> compatibilities) {
+            this(sku, oemReferenceCode, brand, name, category, compatibleSummary, salePriceIgv,
+                    currentStock, minStock, compatibilities, null);
+        }
+    }
 
     public record EquivalentPartOption(
             Long partId,
@@ -54,7 +63,8 @@ public final class CatalogDtos {
             int minStock,
             Integer reorderPoint,
             StockAlertLevel alertLevel,
-            List<EquivalentPartOption> availableEquivalents
+            List<EquivalentPartOption> availableEquivalents,
+            LaborRateResponse automaticLabor
     ) {}
 
     public record LaborRateRequest(
@@ -83,7 +93,8 @@ public final class CatalogDtos {
             int quantity,
             BigDecimal unitPriceIgv,
             int currentStock,
-            StockAlertLevel alertLevel
+            StockAlertLevel alertLevel,
+            LaborRateResponse automaticLabor
     ) {}
 
     public record MaintenanceKitResponse(

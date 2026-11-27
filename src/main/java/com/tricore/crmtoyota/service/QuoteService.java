@@ -57,7 +57,10 @@ public class QuoteService {
     }
 
     @Transactional(readOnly = true)
-    public List<QuoteResponse> listQuotes(QuoteStatus status, String search) {
+    public List<QuoteResponse> listQuotes(QuoteStatus status, String search) { return listQuotes(status, search, null); }
+
+    @Transactional(readOnly = true)
+    public List<QuoteResponse> listQuotes(QuoteStatus status, String search, CustomerType type) {
         List<Quote> base = status != null
                 ? quoteRepository.findByStatusOrderByIdDesc(status)
                 : quoteRepository.findAllByOrderByIdDesc();
@@ -65,6 +68,7 @@ public class QuoteService {
         WorkshopSettings ws = workshopSettingsService.getEntity();
 
         return base.stream()
+                .filter(quote -> type == null || type.matches(quote.getCustomer()))
                 .filter(quote -> q.isEmpty() || matchesSearch(quote, q))
                 .map(quote -> toQuoteResponse(quote, ws))
                 .toList();
@@ -199,6 +203,9 @@ public class QuoteService {
             throw new BusinessRuleException("El repuesto indicado no forma parte de la proforma " + quote.getQuoteNumber());
         }
 
+        // Reconcile a substitution while retaining existing manual lines and their saved prices.
+        reconcileAutomaticLabor(quote.getItems(), quote.getVehicle().getModel());
+        quote.getItems().forEach(item -> item.setQuote(quote));
         recalculateTotals(quote, quote.getDiscountPercent());
         quote.setUpdatedAt(OffsetDateTime.now());
         quoteRepository.save(quote);
@@ -316,9 +323,54 @@ public class QuoteService {
         quote.setVehicle(vehicle);
         quote.setMileageAtQuote(req.mileageAtQuote());
         quote.setNotes(req.notes() != null ? req.notes().trim() : null);
+        reconcileAutomaticLabor(builtItems, vehicle.getModel());
         quote.replaceItems(builtItems);
         recalculateTotals(quote, discountPct);
         quote.setUpdatedAt(OffsetDateTime.now());
+    }
+
+    private void reconcileAutomaticLabor(List<QuoteItem> items, String model) {
+        // Rebuild only derived lines. A manually added service covers the same rate.
+        Map<Long, QuoteItem> previous = new HashMap<>();
+        for (QuoteItem item : items) {
+            if (item.isAutomaticLabor() && item.getLaborRate() != null) {
+                previous.put(item.getLaborRate().getId(), item);
+            }
+        }
+        Set<Long> charged = new HashSet<>();
+        for (QuoteItem item : items) {
+            if (!item.isAutomaticLabor() && item.getLaborRate() != null) charged.add(item.getLaborRate().getId());
+        }
+        Set<String> coveredOem = new HashSet<>();
+        for (var kit : catalogService.listKits()) {
+            if (kit.model().equalsIgnoreCase(model) && charged.contains(kit.laborRate().id())) {
+                for (var line : kit.parts()) coveredOem.add(line.oemReferenceCode().toUpperCase(Locale.ROOT));
+            }
+        }
+        List<QuoteItem> derived = new ArrayList<>();
+        for (QuoteItem item : items) {
+            Part part = item.getPart();
+            if (part == null || coveredOem.contains(part.getOemReferenceCode().toUpperCase(Locale.ROOT))) continue;
+            LaborRate rate = part.getAutomaticLaborRate();
+            if (rate == null || !rate.isActive() || !charged.add(rate.getId())) continue;
+            QuoteItem line = previous.get(rate.getId());
+            if (line == null) {
+                line = new QuoteItem();
+                line.setItemType(QuoteItemType.LABOR);
+                line.setLaborRate(rate);
+                line.setItemCode(rate.getCode());
+                line.setDescription(rate.getServiceName());
+                line.setQuantity(1);
+                line.setUnitPriceIgv(rate.getPriceIgv());
+                line.setLineTotalIgv(rate.getPriceIgv());
+                line.setAutomaticLabor(true);
+            }
+            derived.add(line);
+        }
+        items.removeIf(item -> item.isAutomaticLabor() && !derived.contains(item));
+        for (QuoteItem item : derived) {
+            if (!items.contains(item)) items.add(item);
+        }
     }
 
     private void recalculateTotals(Quote quote, BigDecimal discountPct) {
@@ -366,7 +418,10 @@ public class QuoteService {
                         i.getQuantity(),
                         i.getUnitPriceIgv(),
                         i.getLineTotalIgv(),
-                        i.getPart() != null ? i.getPart().getCurrentStock() : null
+                        i.getPart() != null ? i.getPart().getCurrentStock() : null,
+                        i.isAutomaticLabor(),
+                        i.getPart() != null ? CatalogInventoryService.automaticLaborResponse(i.getPart()) : null,
+                        i.getPart() != null ? i.getPart().getOemReferenceCode() : null
                 ))
                 .toList();
 

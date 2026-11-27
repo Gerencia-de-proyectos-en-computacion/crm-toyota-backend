@@ -1,6 +1,7 @@
 package com.tricore.crmtoyota.controller;
 
 import com.tricore.crmtoyota.domain.enums.QuoteStatus;
+import com.tricore.crmtoyota.domain.enums.CustomerType;
 import com.tricore.crmtoyota.dto.QuoteDtos.*;
 import com.tricore.crmtoyota.service.QuotePdfService;
 import com.tricore.crmtoyota.service.QuoteService;
@@ -36,9 +37,10 @@ public class QuoteController {
     @Operation(summary = "Listar cotizaciones filtrando por estado y búsqueda rápida")
     public List<QuoteResponse> listQuotes(
             @RequestParam(required = false) QuoteStatus status,
-            @RequestParam(required = false) String q
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) CustomerType customerType
     ) {
-        return quoteService.listQuotes(status, q);
+        return quoteService.listQuotes(status, q, customerType);
     }
 
     @GetMapping("/{id}")

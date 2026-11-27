@@ -28,6 +28,12 @@ public class QuoteItem {
     @JoinColumn(name = "labor_rate_id")
     private LaborRate laborRate;
 
+    @Column(name = "automatic_labor", nullable = false)
+    private boolean automaticLabor;
+
+    public boolean isAutomaticLabor() { return automaticLabor; }
+    public void setAutomaticLabor(boolean value) { this.automaticLabor = value; }
+
     @Column(name = "item_code", nullable = false, length = 40)
     private String itemCode;
 

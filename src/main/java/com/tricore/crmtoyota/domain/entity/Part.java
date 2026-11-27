@@ -45,6 +45,13 @@ public class Part {
     @Column(nullable = false)
     private boolean active = true;
 
+    @ManyToOne(fetch = FetchType.EAGER)
+    @JoinColumn(name = "automatic_labor_rate_id")
+    private LaborRate automaticLaborRate;
+
+    public LaborRate getAutomaticLaborRate() { return automaticLaborRate; }
+    public void setAutomaticLaborRate(LaborRate rate) { this.automaticLaborRate = rate; }
+
     @Version
     @Column(nullable = false)
     private Long version = 0L;

@@ -228,6 +228,12 @@ public class CatalogInventoryService {
         part.setCurrentStock(req.currentStock());
         part.setMinStock(req.minStock());
         part.setActive(true);
+        if (req.automaticLaborRateId() != null) {
+            Long rateId = req.automaticLaborRateId();
+            part.setAutomaticLaborRate(rateId == 0 ? null : laborRateRepository.findById(rateId)
+                    .filter(LaborRate::isActive)
+                    .orElseThrow(() -> new ResourceNotFoundException("Tarifa de mano de obra no encontrada: " + rateId)));
+        }
         if (req.compatibilities() != null && !req.compatibilities().isEmpty()) {
             part.getCompatibilities().clear();
             for (CompatibilitySpec spec : req.compatibilities()) {
@@ -292,8 +298,14 @@ public class CatalogInventoryService {
                 part.getMinStock(),
                 rop,
                 level,
-                equivalents
+                equivalents,
+                automaticLaborResponse(part)
         );
+    }
+
+    public static LaborRateResponse automaticLaborResponse(Part part) {
+        LaborRate rate = part.getAutomaticLaborRate();
+        return rate != null && rate.isActive() ? toLaborResponse(rate) : null;
     }
 
     private MaintenanceKitResponse toKitResponse(MaintenanceKit kit) {
@@ -313,7 +325,8 @@ public class CatalogInventoryService {
                     item.getQuantity(),
                     p.getSalePriceIgv(),
                     p.getCurrentStock(),
-                    level
+                    level,
+                    automaticLaborResponse(p)
             ));
         }
         return new MaintenanceKitResponse(

@@ -3,6 +3,7 @@ package com.tricore.crmtoyota.service;
 import com.tricore.crmtoyota.domain.entity.Customer;
 import com.tricore.crmtoyota.domain.entity.Vehicle;
 import com.tricore.crmtoyota.domain.enums.DocumentType;
+import com.tricore.crmtoyota.domain.enums.CustomerType;
 import com.tricore.crmtoyota.dto.CustomerVehicleDtos.*;
 import com.tricore.crmtoyota.exception.BusinessRuleException;
 import com.tricore.crmtoyota.exception.DuplicateResourceException;
@@ -39,11 +40,14 @@ public class CustomerVehicleService {
     }
 
     @Transactional(readOnly = true)
-    public List<CustomerResponse> listCustomers(String query) {
+    public List<CustomerResponse> listCustomers(String query) { return listCustomers(query, null); }
+
+    @Transactional(readOnly = true)
+    public List<CustomerResponse> listCustomers(String query, CustomerType type) {
         List<Customer> rows = (query == null || query.isBlank())
                 ? customerRepository.findAll()
                 : customerRepository.search(query.trim());
-        return rows.stream().map(this::toCustomerResponse).toList();
+        return rows.stream().filter(c -> type == null || type.matches(c)).map(this::toCustomerResponse).toList();
     }
 
     @Transactional
@@ -56,7 +60,7 @@ public class CustomerVehicleService {
         Customer c = new Customer();
         c.setDocumentType(req.documentType());
         c.setDocumentNumber(doc);
-        c.setFullName(req.fullName().trim());
+        c.setFullName(CustomerNameFormat.normalize(req.fullName(), req.documentType() == DocumentType.RUC && doc.startsWith("20")));
         c.setPhone(req.phone().trim());
         c.setEmail(req.email() != null && !req.email().isBlank() ? req.email().trim() : null);
         c.setAddress(req.address() != null && !req.address().isBlank() ? req.address().trim() : null);
@@ -78,7 +82,7 @@ public class CustomerVehicleService {
         }
         c.setDocumentType(req.documentType());
         c.setDocumentNumber(doc);
-        c.setFullName(req.fullName().trim());
+        c.setFullName(CustomerNameFormat.normalize(req.fullName(), req.documentType() == DocumentType.RUC && doc.startsWith("20")));
         c.setPhone(req.phone().trim());
         c.setEmail(req.email() != null && !req.email().isBlank() ? req.email().trim() : null);
         c.setAddress(req.address() != null && !req.address().isBlank() ? req.address().trim() : null);
@@ -86,11 +90,14 @@ public class CustomerVehicleService {
     }
 
     @Transactional(readOnly = true)
-    public List<VehicleResponse> searchVehiclesForPos(String query) {
+    public List<VehicleResponse> searchVehiclesForPos(String query) { return searchVehiclesForPos(query, null); }
+
+    @Transactional(readOnly = true)
+    public List<VehicleResponse> searchVehiclesForPos(String query, CustomerType type) {
         List<Vehicle> vehicles = (query == null || query.isBlank())
                 ? vehicleRepository.findAll()
                 : vehicleRepository.quickPosLookup(query.trim());
-        return vehicles.stream().map(this::toVehicleResponse).toList();
+        return vehicles.stream().filter(v -> type == null || type.matches(v.getCustomer())).map(this::toVehicleResponse).toList();
     }
 
     @Transactional

@@ -1,6 +1,7 @@
 package com.tricore.crmtoyota.controller;
 
 import com.tricore.crmtoyota.dto.CustomerVehicleDtos.*;
+import com.tricore.crmtoyota.domain.enums.CustomerType;
 import com.tricore.crmtoyota.service.CustomerVehicleService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -25,8 +26,8 @@ public class CustomerVehicleController {
     @GetMapping("/customers")
     @PreAuthorize("hasAnyRole('ADMIN', 'RECEPCIONISTA')")
     @Operation(summary = "Listar o buscar clientes por DNI/RUC o nombre")
-    public List<CustomerResponse> listCustomers(@RequestParam(required = false) String q) {
-        return service.listCustomers(q);
+    public List<CustomerResponse> listCustomers(@RequestParam(required = false) String q, @RequestParam(required = false) CustomerType customerType) {
+        return service.listCustomers(q, customerType);
     }
 
     @PostMapping("/customers")
@@ -47,8 +48,8 @@ public class CustomerVehicleController {
     @GetMapping("/vehicles")
     @PreAuthorize("hasAnyRole('ADMIN', 'RECEPCIONISTA')")
     @Operation(summary = "Búsqueda instantánea POS por placa, DNI/RUC o cliente incluyendo Kit Preventivo sugerido")
-    public List<VehicleResponse> searchVehicles(@RequestParam(required = false) String q) {
-        return service.searchVehiclesForPos(q);
+    public List<VehicleResponse> searchVehicles(@RequestParam(required = false) String q, @RequestParam(required = false) CustomerType customerType) {
+        return service.searchVehiclesForPos(q, customerType);
     }
 
     @PostMapping("/vehicles")

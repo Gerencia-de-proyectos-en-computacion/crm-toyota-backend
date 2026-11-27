@@ -67,7 +67,10 @@ public final class QuoteDtos {
             int quantity,
             BigDecimal unitPriceIgv,
             BigDecimal lineTotalIgv,
-            Integer availableStock
+            Integer availableStock,
+            boolean automaticLabor,
+            com.tricore.crmtoyota.dto.CatalogDtos.LaborRateResponse suggestedLabor,
+            String oemReferenceCode
     ) {}
 
     public record QuoteResponse(

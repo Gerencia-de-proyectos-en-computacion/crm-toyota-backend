@@ -41,6 +41,29 @@ class ServiceEdgeCasesCoverageTest {
     @Autowired private MlModelRunRepository mlModelRunRepository;
 
     @Test
+    void automaticLaborAndCustomerFilters() {
+        var oil = new QuoteItemRequest(QuoteItemType.PART, 5L, null, 2);
+        var filter = new QuoteItemRequest(QuoteItemType.PART, 1L, null, 1);
+        var quote = quoteService.createQuote(new QuoteUpsertRequest(1L, 1L, 39850,
+                BigDecimal.ZERO, null, List.of(oil, filter)), "recepcion");
+        assertThat(quote.finalTotalIgv()).isEqualByComparingTo("410.00");
+        assertThat(quote.items().stream().filter(QuoteItemResponse::automaticLabor).count()).isEqualTo(1);
+        var kit = new QuoteItemRequest(QuoteItemType.LABOR, null, 3L, 1);
+        var withKit = quoteService.updateQuote(quote.id(), new QuoteUpsertRequest(1L, 1L, 39850,
+                BigDecimal.ZERO, null, List.of(oil, filter, kit)), "recepcion");
+        assertThat(withKit.finalTotalIgv()).isEqualByComparingTo("455.00");
+        assertThat(withKit.items()).noneMatch(QuoteItemResponse::automaticLabor);
+        assertThat(CustomerNameFormat.normalize("  jOrGe   chipoco  ", false)).isEqualTo("Jorge Chipoco");
+        assertThat(CustomerNameFormat.normalize("transportes lima s.a.c.", true)).isEqualTo("Transportes Lima S.A.C.");
+        assertThat(customerVehicleService.listCustomers(null, CustomerType.EMPRESA))
+                .isNotEmpty().allMatch(c -> c.documentNumber().startsWith("20"));
+        assertThat(customerVehicleService.searchVehiclesForPos(null, CustomerType.NATURAL))
+                .isNotEmpty().allMatch(v -> !v.customerDocumentNumber().startsWith("20"));
+        assertThat(quoteService.listQuotes(null, null, CustomerType.EMPRESA))
+                .isNotEmpty().allMatch(q -> q.customerDocumentNumber().startsWith("20"));
+    }
+
+    @Test
     void stockSemaphorePolicy_coversAllThresholds() {
         assertThat(StockSemaphorePolicy.evaluate(0, 5, 10)).isEqualTo(StockAlertLevel.CRITICO);
         assertThat(StockSemaphorePolicy.evaluate(3, 5, 10)).isEqualTo(StockAlertLevel.CRITICO);
