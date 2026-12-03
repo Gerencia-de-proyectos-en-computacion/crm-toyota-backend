@@ -7,6 +7,7 @@ import com.tricore.crmtoyota.exception.BusinessRuleException;
 import com.tricore.crmtoyota.exception.InsufficientStockException;
 import com.tricore.crmtoyota.exception.ResourceNotFoundException;
 import com.tricore.crmtoyota.repository.*;
+import com.tricore.crmtoyota.security.TenantContext;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -66,9 +67,10 @@ public class QuoteService {
 
     @Transactional(readOnly = true)
     public List<QuoteResponse> listQuotes(QuoteStatus status, String search, CustomerType type) {
+        Long tenantId = TenantContext.resolveTenantId();
         List<Quote> base = status != null
-                ? quoteRepository.findByStatusOrderByIdDesc(status)
-                : quoteRepository.findAllByOrderByIdDesc();
+                ? quoteRepository.findByTenantIdAndStatusOrderByIdDesc(tenantId, status)
+                : quoteRepository.findByTenantIdOrderByIdDesc(tenantId);
         String q = search != null ? search.trim().toLowerCase() : "";
         WorkshopSettings ws = workshopSettingsService.getEntity();
 
@@ -81,7 +83,9 @@ public class QuoteService {
 
     @Transactional(readOnly = true)
     public Quote getQuoteEntity(Long id) {
+        Long tenantId = TenantContext.resolveTenantId();
         return quoteRepository.findById(id)
+                .filter(q -> tenantId.equals(q.getTenantId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Cotización no encontrada: " + id));
     }
 
@@ -92,11 +96,13 @@ public class QuoteService {
 
     @Transactional
     public QuoteResponse createQuote(QuoteUpsertRequest req, String username) {
+        Long tenantId = TenantContext.resolveTenantId();
         User actor = getActiveUser(username);
         Quote quote = new Quote();
         Long seq = quoteRepository.nextQuoteSequence();
         quote.setQuoteNumber(String.format("COT-2026-%05d", seq));
         quote.setCreatedBy(actor);
+        quote.setTenantId(tenantId);
         quote.setStatus(QuoteStatus.PENDIENTE);
         quote.setCreatedAt(OffsetDateTime.now());
 
@@ -175,6 +181,7 @@ public class QuoteService {
             partRepository.saveAndFlush(part);
 
             InventoryMovement mov = new InventoryMovement();
+            mov.setTenantId(quote.getTenantId());
             mov.setPart(part);
             mov.setMovementType(MovementType.SALIDA_COTIZACION);
             mov.setQuantityDelta(-deducted);
@@ -254,6 +261,7 @@ public class QuoteService {
                     partRepository.saveAndFlush(part);
 
                     InventoryMovement mov = new InventoryMovement();
+                    mov.setTenantId(quote.getTenantId());
                     mov.setPart(part);
                     mov.setMovementType(MovementType.REINGRESO_RECHAZO);
                     mov.setQuantityDelta(item.getQuantity());
@@ -287,9 +295,12 @@ public class QuoteService {
     }
 
     private void applyUpsertData(Quote quote, QuoteUpsertRequest req, User actor) {
+        Long tenantId = quote.getTenantId() != null ? quote.getTenantId() : TenantContext.resolveTenantId();
         Customer customer = customerRepository.findById(req.customerId())
+                .filter(c -> tenantId.equals(c.getTenantId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Cliente no encontrado: " + req.customerId()));
         Vehicle vehicle = vehicleRepository.findById(req.vehicleId())
+                .filter(v -> tenantId.equals(v.getTenantId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Vehículo no encontrado: " + req.vehicleId()));
         if (!vehicle.getCustomer().getId().equals(customer.getId())) {
             throw new BusinessRuleException("El vehículo seleccionado no pertenece al cliente indicado.");

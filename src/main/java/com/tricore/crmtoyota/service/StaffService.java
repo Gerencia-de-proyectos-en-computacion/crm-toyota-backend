@@ -13,6 +13,7 @@ import com.tricore.crmtoyota.exception.ResourceNotFoundException;
 import com.tricore.crmtoyota.repository.InventoryMovementRepository;
 import com.tricore.crmtoyota.repository.QuoteRepository;
 import com.tricore.crmtoyota.repository.UserRepository;
+import com.tricore.crmtoyota.security.TenantContext;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,8 +52,9 @@ public class StaffService {
 
     @Transactional(readOnly = true)
     public List<StaffMemberResponse> listActiveStaff() {
-        List<User> users = userRepository.findByActiveTrueOrderByRoleAscFullNameAsc();
-        List<Quote> allQuotes = quoteRepository.findAllByOrderByIdDesc();
+        Long tenantId = TenantContext.resolveTenantId();
+        List<User> users = userRepository.findByTenantIdAndActiveTrueOrderByRoleAscFullNameAsc(tenantId);
+        List<Quote> allQuotes = quoteRepository.findByTenantIdOrderByIdDesc(tenantId);
         Map<Long, List<Quote>> soldByUser = allQuotes.stream()
                 .filter(q -> q.getStatus() == QuoteStatus.APROBADA || q.getStatus() == QuoteStatus.CERRADA)
                 .collect(Collectors.groupingBy(q -> q.getCreatedBy().getId()));
@@ -63,8 +65,8 @@ public class StaffService {
                     .map(Quote::getFinalTotalIgv)
                     .reduce(BigDecimal.ZERO, BigDecimal::add)
                     .setScale(2, RoundingMode.HALF_UP);
-            long entries = movementRepository.countByMovementTypeAndPerformedByIgnoreCase(
-                    MovementType.INGRESO_COMPRA, u.getUsername());
+            long entries = movementRepository.countByTenantIdAndMovementTypeAndPerformedByIgnoreCase(
+                    tenantId, MovementType.INGRESO_COMPRA, u.getUsername());
             return new StaffMemberResponse(
                     u.getId(),
                     u.getUsername(),
@@ -82,6 +84,7 @@ public class StaffService {
 
     @Transactional
     public StaffMemberResponse createStaff(CreateStaffRequest req) {
+        Long tenantId = TenantContext.resolveTenantId();
         if (req.role() != Role.RECEPCIONISTA && req.role() != Role.ALMACEN) {
             throw new BusinessRuleException("Solo se pueden crear trabajadores con rol RECEPCIONISTA o ALMACEN.");
         }
@@ -100,6 +103,7 @@ public class StaffService {
         u.setStationLabel(req.stationLabel().trim());
         u.setRole(req.role());
         u.setActive(true);
+        u.setTenantId(tenantId);
         u.setCreatedAt(OffsetDateTime.now());
         User saved = userRepository.save(u);
 
@@ -119,18 +123,19 @@ public class StaffService {
 
     @Transactional
     public void deleteStaff(Long id, String actorUsername) {
+        Long tenantId = TenantContext.resolveTenantId();
         User target = userRepository.findById(id)
+                .filter(u -> tenantId.equals(u.getTenantId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Trabajador no encontrado: " + id));
         if (target.getUsername().equalsIgnoreCase(actorUsername)) {
             throw new BusinessRuleException("No puedes eliminar tu propia cuenta de administrador.");
         }
-        if (target.getRole() == Role.ADMIN) {
+        if (target.getRole() == Role.ADMIN || target.getRole() == Role.SUPER_ADMIN) {
             throw new BusinessRuleException("No se puede eliminar una cuenta con rol ADMIN desde este módulo.");
         }
 
         long quoteCount = quoteRepository.countByCreatedById(target.getId());
         if (quoteCount > 0) {
-            // Soft-delete para preservar integridad referencial de cotizaciones históricas
             target.setActive(false);
             userRepository.save(target);
         } else {
@@ -140,13 +145,15 @@ public class StaffService {
 
     @Transactional(readOnly = true)
     public ReceptionistSalesResponse getReceptionistDailySales(Long userId, int days) {
+        Long tenantId = TenantContext.resolveTenantId();
         User user = userRepository.findById(userId)
+                .filter(u -> tenantId.equals(u.getTenantId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Trabajador no encontrado: " + userId));
         int clampedDays = Math.max(7, Math.min(30, days));
         LocalDate today = LocalDate.now(LIMA_ZONE);
         LocalDate startDate = today.minusDays(clampedDays - 1L);
 
-        List<Quote> userQuotes = quoteRepository.findByCreatedByIdOrderByCreatedAtDesc(userId).stream()
+        List<Quote> userQuotes = quoteRepository.findByTenantIdAndCreatedByIdOrderByCreatedAtDesc(tenantId, userId).stream()
                 .filter(q -> q.getStatus() == QuoteStatus.APROBADA || q.getStatus() == QuoteStatus.CERRADA)
                 .toList();
 
@@ -193,12 +200,13 @@ public class StaffService {
 
     @Transactional(readOnly = true)
     public List<WarehouseActivityItem> listWarehouseActivity(String username) {
+        Long tenantId = TenantContext.resolveTenantId();
         List<InventoryMovement> movements = (username == null || username.isBlank())
-                ? movementRepository.findTop100ByMovementTypeOrderByCreatedAtDesc(MovementType.INGRESO_COMPRA)
-                : movementRepository.findTop100ByMovementTypeAndPerformedByIgnoreCaseOrderByCreatedAtDesc(
-                        MovementType.INGRESO_COMPRA, username.trim());
+                ? movementRepository.findTop100ByTenantIdAndMovementTypeOrderByCreatedAtDesc(tenantId, MovementType.INGRESO_COMPRA)
+                : movementRepository.findTop100ByTenantIdAndMovementTypeAndPerformedByIgnoreCaseOrderByCreatedAtDesc(
+                        tenantId, MovementType.INGRESO_COMPRA, username.trim());
 
-        Map<String, String> fullNameByUsername = userRepository.findAll().stream()
+        Map<String, String> fullNameByUsername = userRepository.findByTenantId(tenantId).stream()
                 .collect(Collectors.toMap(
                         u -> u.getUsername().toLowerCase(Locale.ROOT),
                         u -> u.getFullName().trim(),

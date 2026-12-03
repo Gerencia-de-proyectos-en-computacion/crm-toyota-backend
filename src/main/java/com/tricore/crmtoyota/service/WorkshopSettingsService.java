@@ -4,6 +4,7 @@ import com.tricore.crmtoyota.domain.entity.WorkshopSettings;
 import com.tricore.crmtoyota.dto.WorkshopSettingsDtos.WorkshopSettingsResponse;
 import com.tricore.crmtoyota.dto.WorkshopSettingsDtos.WorkshopSettingsUpdateRequest;
 import com.tricore.crmtoyota.repository.WorkshopSettingsRepository;
+import com.tricore.crmtoyota.security.TenantContext;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -12,7 +13,7 @@ import java.time.OffsetDateTime;
 @Service
 public class WorkshopSettingsService {
 
-    private static final Long SINGLETON_ID = 1L;
+    private static final Long DEFAULT_TENANT_ID = 1L;
     private final WorkshopSettingsRepository repository;
 
     public WorkshopSettingsService(WorkshopSettingsRepository repository) {
@@ -21,9 +22,11 @@ public class WorkshopSettingsService {
 
     @Transactional(readOnly = true)
     public WorkshopSettings getEntity() {
-        return repository.findById(SINGLETON_ID).orElseGet(() -> {
+        Long tenantId = TenantContext.getTenantId() != null ? TenantContext.getTenantId() : DEFAULT_TENANT_ID;
+        return repository.findByTenantId(tenantId).orElseGet(() -> {
             WorkshopSettings fallback = new WorkshopSettings();
-            fallback.setId(SINGLETON_ID);
+            fallback.setId(tenantId);
+            fallback.setTenantId(tenantId);
             fallback.setBusinessName("[Nombre del Taller Automotriz]");
             fallback.setSlogan("Servicio Técnico y Repuestos Especializados Toyota");
             fallback.setRuc("20000000001");
@@ -44,9 +47,11 @@ public class WorkshopSettingsService {
 
     @Transactional
     public WorkshopSettingsResponse updateSettings(WorkshopSettingsUpdateRequest req) {
-        WorkshopSettings entity = repository.findById(SINGLETON_ID).orElseGet(() -> {
+        Long tenantId = TenantContext.resolveTenantId();
+        WorkshopSettings entity = repository.findByTenantId(tenantId).orElseGet(() -> {
             WorkshopSettings ws = new WorkshopSettings();
-            ws.setId(SINGLETON_ID);
+            ws.setId(tenantId);
+            ws.setTenantId(tenantId);
             ws.setCurrencySymbol("S/");
             return ws;
         });

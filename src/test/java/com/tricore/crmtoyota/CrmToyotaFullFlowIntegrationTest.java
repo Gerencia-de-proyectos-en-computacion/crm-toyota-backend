@@ -8,6 +8,7 @@ import com.tricore.crmtoyota.domain.enums.*;
 import com.tricore.crmtoyota.dto.AuthDtos.LoginRequest;
 import com.tricore.crmtoyota.dto.CatalogDtos.*;
 import com.tricore.crmtoyota.dto.CustomerVehicleDtos.*;
+import com.tricore.crmtoyota.dto.PlatformDtos.*;
 import com.tricore.crmtoyota.dto.QuoteDtos.*;
 import com.tricore.crmtoyota.dto.WorkshopSettingsDtos.WorkshopSettingsUpdateRequest;
 import org.junit.jupiter.api.Test;
@@ -302,5 +303,70 @@ class CrmToyotaFullFlowIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.modelHealth.executionSource").value("MOCK_FALLBACK"));
+
+        // 12. Multi-Tenant SaaS & SUPER_ADMIN Security Isolation
+        mockMvc.perform(get("/api/v1/platform/tenants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isForbidden());
+
+        String superAdminToken = loginAndGetToken("superadmin", "SuperAdmin2026!");
+        // SUPER_ADMIN cannot call tenant-scoped POS/Quotes endpoints without tenant context
+        mockMvc.perform(get("/api/v1/quotes")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superAdminToken))
+                .andExpect(status().isForbidden());
+
+        var createTenantReq = new CreateTenantRequest(
+                "Lima Norte Toyota Express",
+                "20609988776",
+                "+51 988 111 222",
+                "Av. Túpac Amaru 1200, Independencia",
+                "admin@limanorte.pe",
+                SubscriptionPlan.BASICO,
+                "Lucia Ramirez",
+                "lramirez",
+                "Toyo#2026Adm!",
+                "Dirección General"
+        );
+        MvcResult createdTenantRes = mockMvc.perform(post("/api/v1/platform/tenants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superAdminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(createTenantReq)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.ruc").value("20609988776"))
+                .andExpect(jsonPath("$.adminUsername").value("lramirez"))
+                .andReturn();
+        long tenant2Id = objectMapper.readTree(createdTenantRes.getResponse().getContentAsString()).get("id").asLong();
+
+        // Tenant 2 ADMIN logs in and is isolated from Tenant 1 data and blocked from ML on BASICO plan
+        String tenant2Token = loginAndGetToken("lramirez", "Toyo#2026Adm!");
+        mockMvc.perform(get("/api/v1/quotes")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + tenant2Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        mockMvc.perform(get("/api/v1/quotes/1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + tenant2Token))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/api/v1/forecasts/dashboard")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + tenant2Token))
+                .andExpect(status().isForbidden());
+
+        // Suspending Tenant 2 immediately blocks both active JWTs (403) and fresh login (400)
+        mockMvc.perform(patch("/api/v1/platform/tenants/" + tenant2Id + "/status")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superAdminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new UpdateTenantStatusRequest(TenantStatus.SUSPENDIDO))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUSPENDIDO"));
+
+        mockMvc.perform(get("/api/v1/quotes")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + tenant2Token))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest("lramirez", "Toyo#2026Adm!"))))
+                .andExpect(status().isBadRequest());
     }
 }

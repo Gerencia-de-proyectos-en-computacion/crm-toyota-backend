@@ -9,8 +9,11 @@ import com.tricore.crmtoyota.domain.enums.MovementType;
 import com.tricore.crmtoyota.domain.enums.QuoteStatus;
 import com.tricore.crmtoyota.domain.enums.RejectionReason;
 import com.tricore.crmtoyota.domain.enums.StockAlertLevel;
+import com.tricore.crmtoyota.domain.enums.SubscriptionPlan;
 import com.tricore.crmtoyota.dto.ForecastDtos.*;
 import com.tricore.crmtoyota.repository.*;
+import com.tricore.crmtoyota.security.TenantContext;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,6 +32,7 @@ public class ForecastDashboardService {
     private final MlModelRunRepository modelRunRepository;
     private final QuoteRepository quoteRepository;
     private final InventoryMovementRepository movementRepository;
+    private final TenantRepository tenantRepository;
     private final MlForecastClient mlForecastClient;
 
     public ForecastDashboardService(
@@ -37,6 +41,7 @@ public class ForecastDashboardService {
             MlModelRunRepository modelRunRepository,
             QuoteRepository quoteRepository,
             InventoryMovementRepository movementRepository,
+            TenantRepository tenantRepository,
             MlForecastClient mlForecastClient
     ) {
         this.partRepository = partRepository;
@@ -44,11 +49,22 @@ public class ForecastDashboardService {
         this.modelRunRepository = modelRunRepository;
         this.quoteRepository = quoteRepository;
         this.movementRepository = movementRepository;
+        this.tenantRepository = tenantRepository;
         this.mlForecastClient = mlForecastClient;
+    }
+
+    private Long requireProPlanAndTenant() {
+        Long tenantId = TenantContext.resolveTenantId();
+        Tenant tenant = tenantRepository.findById(tenantId).orElse(null);
+        if (tenant != null && tenant.getSubscriptionPlan() == SubscriptionPlan.BASICO) {
+            throw new AccessDeniedException("El módulo predictivo ML Random Forest requiere Plan PRO.");
+        }
+        return tenantId;
     }
 
     @Transactional(readOnly = true)
     public ForecastDashboardResponse getDashboard() {
+        Long tenantId = requireProPlanAndTenant();
         ModelHealthMetrics health = modelRunRepository.findTopByOrderByCalculatedAtDesc()
                 .map(this::toHealthMetrics)
                 .orElseGet(() -> new ModelHealthMetrics(
@@ -106,7 +122,7 @@ public class ForecastDashboardService {
         rows.sort(Comparator.comparingInt((RestockAlertRow r) -> priorityOrder(r.alertLevel()))
                 .thenComparingInt(RestockAlertRow::currentStock));
 
-        List<Quote> allQuotes = quoteRepository.findAll();
+        List<Quote> allQuotes = quoteRepository.findByTenantIdOrderByIdDesc(tenantId);
         BigDecimal lostStockAmount = BigDecimal.ZERO;
         long lostStockCount = 0;
         long totalRejected = 0;
@@ -141,6 +157,7 @@ public class ForecastDashboardService {
 
     @Transactional
     public ForecastDashboardResponse recalculateBatchForecast() {
+        requireProPlanAndTenant();
         Map<Long, Integer> dispatchedByPart = new HashMap<>();
         for (InventoryMovement mov : movementRepository.findAll()) {
             if (mov.getMovementType() == MovementType.SALIDA_COTIZACION) {

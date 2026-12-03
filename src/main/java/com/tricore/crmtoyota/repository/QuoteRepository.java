@@ -15,6 +15,12 @@ public interface QuoteRepository extends JpaRepository<Quote, Long> {
     List<Quote> findAllByOrderByIdDesc();
 
     @EntityGraph(attributePaths = {"customer", "vehicle", "createdBy", "items", "items.part", "items.part.automaticLaborRate", "items.laborRate"})
+    List<Quote> findByTenantIdOrderByIdDesc(Long tenantId);
+
+    @EntityGraph(attributePaths = {"customer", "vehicle", "createdBy", "items", "items.part", "items.part.automaticLaborRate", "items.laborRate"})
+    List<Quote> findByTenantIdAndStatusOrderByIdDesc(Long tenantId, QuoteStatus status);
+
+    @EntityGraph(attributePaths = {"customer", "vehicle", "createdBy", "items", "items.part", "items.part.automaticLaborRate", "items.laborRate"})
     List<Quote> findByStatusOrderByIdDesc(QuoteStatus status);
 
     @Override
@@ -25,5 +31,7 @@ public interface QuoteRepository extends JpaRepository<Quote, Long> {
     Long nextQuoteSequence();
 
     long countByCreatedById(Long userId);
+    long countByTenantId(Long tenantId);
     List<Quote> findByCreatedByIdOrderByCreatedAtDesc(Long userId);
+    List<Quote> findByTenantIdAndCreatedByIdOrderByCreatedAtDesc(Long tenantId, Long userId);
 }

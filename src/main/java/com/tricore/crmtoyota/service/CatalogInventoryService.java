@@ -7,6 +7,7 @@ import com.tricore.crmtoyota.dto.CatalogDtos.*;
 import com.tricore.crmtoyota.exception.DuplicateResourceException;
 import com.tricore.crmtoyota.exception.ResourceNotFoundException;
 import com.tricore.crmtoyota.repository.*;
+import com.tricore.crmtoyota.security.TenantContext;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -196,6 +197,7 @@ public class CatalogInventoryService {
         partRepository.save(part);
 
         InventoryMovement mov = new InventoryMovement();
+        mov.setTenantId(TenantContext.resolveTenantId());
         mov.setPart(part);
         mov.setMovementType(MovementType.INGRESO_COMPRA);
         mov.setQuantityDelta(req.quantityAdded());
@@ -211,7 +213,8 @@ public class CatalogInventoryService {
 
     @Transactional(readOnly = true)
     public List<InventoryMovementResponse> listRecentMovements() {
-        return movementRepository.findTop50ByOrderByCreatedAtDesc().stream()
+        Long tenantId = TenantContext.resolveTenantId();
+        return movementRepository.findTop50ByTenantIdOrderByCreatedAtDesc(tenantId).stream()
                 .map(this::toMovementResponse)
                 .toList();
     }
