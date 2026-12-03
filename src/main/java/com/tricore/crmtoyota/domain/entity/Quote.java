@@ -46,6 +46,9 @@ public class Quote {
     @Column(name = "rejection_notes", length = 300)
     private String rejectionNotes;
 
+    @Column(name = "manual_labor_amount", nullable = false, precision = 12, scale = 2)
+    private BigDecimal manualLaborAmount = BigDecimal.ZERO;
+
     @Column(name = "gross_total_igv", nullable = false, precision = 12, scale = 2)
     private BigDecimal grossTotalIgv;
 
@@ -108,6 +111,8 @@ public class Quote {
     public void setRejectionReason(RejectionReason rejectionReason) { this.rejectionReason = rejectionReason; }
     public String getRejectionNotes() { return rejectionNotes; }
     public void setRejectionNotes(String rejectionNotes) { this.rejectionNotes = rejectionNotes; }
+    public BigDecimal getManualLaborAmount() { return manualLaborAmount; }
+    public void setManualLaborAmount(BigDecimal manualLaborAmount) { this.manualLaborAmount = manualLaborAmount; }
     public BigDecimal getGrossTotalIgv() { return grossTotalIgv; }
     public void setGrossTotalIgv(BigDecimal grossTotalIgv) { this.grossTotalIgv = grossTotalIgv; }
     public BigDecimal getDiscountPercent() { return discountPercent; }

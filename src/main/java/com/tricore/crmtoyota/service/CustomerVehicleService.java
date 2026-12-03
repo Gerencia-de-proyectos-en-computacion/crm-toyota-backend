@@ -4,6 +4,7 @@ import com.tricore.crmtoyota.domain.entity.Customer;
 import com.tricore.crmtoyota.domain.entity.Vehicle;
 import com.tricore.crmtoyota.domain.enums.DocumentType;
 import com.tricore.crmtoyota.domain.enums.CustomerType;
+import com.tricore.crmtoyota.dto.CatalogDtos.MaintenanceKitResponse;
 import com.tricore.crmtoyota.dto.CustomerVehicleDtos.*;
 import com.tricore.crmtoyota.exception.BusinessRuleException;
 import com.tricore.crmtoyota.exception.DuplicateResourceException;
@@ -15,6 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 @Service
@@ -95,9 +98,20 @@ public class CustomerVehicleService {
     @Transactional(readOnly = true)
     public List<VehicleResponse> searchVehiclesForPos(String query, CustomerType type) {
         List<Vehicle> vehicles = (query == null || query.isBlank())
-                ? vehicleRepository.findAll()
+                ? vehicleRepository.findAllWithCustomer()
                 : vehicleRepository.quickPosLookup(query.trim());
-        return vehicles.stream().filter(v -> type == null || type.matches(v.getCustomer())).map(this::toVehicleResponse).toList();
+        List<Vehicle> filtered = vehicles.stream()
+                .filter(v -> type == null || type.matches(v.getCustomer()))
+                .toList();
+        if (filtered.isEmpty()) {
+            return List.of();
+        }
+        Map<String, List<MaintenanceKitResponse>> kitsByModel = catalogService.listActiveKitsGroupedByModel();
+        return filtered.stream()
+                .map(v -> toVehicleResponse(v, CatalogInventoryService.pickSuggestedKit(
+                        kitsByModel.get(v.getModel().toLowerCase(Locale.ROOT)),
+                        v.getCurrentMileageKm()).orElse(null)))
+                .toList();
     }
 
     @Transactional
@@ -163,8 +177,14 @@ public class CustomerVehicleService {
 
     private String normalizeAndValidatePlate(String rawPlate, boolean specialPlate) {
         String plate = rawPlate.trim().toUpperCase();
-        if (!specialPlate && !MTC_PLATE_PATTERN.matcher(plate).matches()) {
-            throw new BusinessRuleException("Formato de placa MTC inválido (use ABC-123 o active 'Placa especial/en trámite').");
+        if (!specialPlate) {
+            String compact = plate.replace("-", "").replaceAll("\\s+", "");
+            if (compact.matches("^[A-Z0-9]{3}\\d{3}$")) {
+                plate = compact.substring(0, 3) + "-" + compact.substring(3);
+            }
+            if (!MTC_PLATE_PATTERN.matcher(plate).matches()) {
+                throw new BusinessRuleException("Formato de placa MTC inválido (ingrese 6 caracteres ej. ABC123 o active 'Placa especial/en trámite').");
+            }
         }
         return plate;
     }
@@ -185,8 +205,12 @@ public class CustomerVehicleService {
     }
 
     private VehicleResponse toVehicleResponse(Vehicle v) {
-        Customer c = v.getCustomer();
         var suggestedKit = catalogService.suggestKitForVehicle(v.getModel(), v.getCurrentMileageKm()).orElse(null);
+        return toVehicleResponse(v, suggestedKit);
+    }
+
+    private VehicleResponse toVehicleResponse(Vehicle v, MaintenanceKitResponse suggestedKit) {
+        Customer c = v.getCustomer();
         return new VehicleResponse(
                 v.getId(),
                 c.getId(),

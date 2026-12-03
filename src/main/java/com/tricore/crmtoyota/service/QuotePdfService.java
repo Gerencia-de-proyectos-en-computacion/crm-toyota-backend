@@ -152,6 +152,13 @@ public class QuotePdfService {
             addBodyCell(table, formatMoney(item.getUnitPriceIgv()), bodyFont, Element.ALIGN_RIGHT);
             addBodyCell(table, formatMoney(item.getLineTotalIgv()), boldFont, Element.ALIGN_RIGHT);
         }
+        if (quote.getManualLaborAmount() != null && quote.getManualLaborAmount().compareTo(BigDecimal.ZERO) > 0) {
+            addBodyCell(table, "MO-MANUAL", bodyFont, Element.ALIGN_LEFT);
+            addBodyCell(table, "Mano de obra (servicio en taller)", bodyFont, Element.ALIGN_LEFT);
+            addBodyCell(table, "1", bodyFont, Element.ALIGN_CENTER);
+            addBodyCell(table, formatMoney(quote.getManualLaborAmount()), bodyFont, Element.ALIGN_RIGHT);
+            addBodyCell(table, formatMoney(quote.getManualLaborAmount()), boldFont, Element.ALIGN_RIGHT);
+        }
         doc.add(table);
         doc.add(Chunk.NEWLINE);
 

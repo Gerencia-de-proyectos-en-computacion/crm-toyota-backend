@@ -20,11 +20,18 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Component
 public class RoutingMlForecastClient implements MlForecastClient {
 
     private static final Logger log = LoggerFactory.getLogger(RoutingMlForecastClient.class);
+    private static final Set<String> KNOWN_ML_SKUS = Set.of(
+            "TOY-FIL-041", "DEN-FIL-041", "DEN-AIR-178", "TOY-AIR-178",
+            "TOY-OIL-530", "AIS-PAD-0D1", "TOY-PAD-523", "DEN-PAD-523",
+            "DEN-CAB-871", "TOY-BUJ-909", "DEN-BUJ-909", "TOY-FIL-0L0",
+            "DEN-FIL-0L0", "AIS-CLU-312", "TOY-OIL-154", "TOY-LIQ-DOT"
+    );
 
     private final CrmProperties properties;
     private final MockMlForecastClient mockClient;
@@ -58,9 +65,9 @@ public class RoutingMlForecastClient implements MlForecastClient {
 
             for (int idx = 0; idx < inputs.size(); idx++) {
                 PartDemandInput in = inputs.get(idx);
-                // Soportar tanto SKUs homologados en v0.2.0 como fallback REP-001..REP-020 en v0.1.0
-                String requestPartId = in.sku();
-                byPartKey.put(requestPartId, in);
+                // Soportar SKUs semilla homologados en v0.2.0, REP-* y fallback por categoría para SKUs creados por ADMIN
+                String requestPartId = resolveMlPartId(in);
+                byPartKey.putIfAbsent(requestPartId, in);
 
                 double baseWeekly = Math.max(4.0, in.minStock() * 1.85 + (in.recentDispatchedUnits() * 0.35));
                 // Refleja fase real de serie intermitente (ADI ~ 1.6): alternancia de semanas con y sin despacho previo
@@ -105,8 +112,10 @@ public class RoutingMlForecastClient implements MlForecastClient {
                     : "rf-fastapi-v0.2.0";
 
             List<PartPredictionItem> mappedItems = new ArrayList<>();
-            for (FastApiPredictItemResponse resp : predictions) {
-                PartDemandInput original = byPartKey.get(resp.partId());
+            boolean positionalMatch = predictions.size() == inputs.size();
+            for (int i = 0; i < predictions.size(); i++) {
+                FastApiPredictItemResponse resp = predictions.get(i);
+                PartDemandInput original = positionalMatch ? inputs.get(i) : byPartKey.get(resp.partId());
                 if (original == null) {
                     continue;
                 }
@@ -175,6 +184,23 @@ public class RoutingMlForecastClient implements MlForecastClient {
                 new BigDecimal("0.1190"),
                 new BigDecimal("1.48")
         );
+    }
+
+    private String resolveMlPartId(PartDemandInput in) {
+        if (in.sku() != null) {
+            String upper = in.sku().trim().toUpperCase();
+            if (KNOWN_ML_SKUS.contains(upper) || upper.startsWith("REP-")) {
+                return upper;
+            }
+        }
+        String cat = in.category() != null ? in.category().trim().toLowerCase() : "";
+        return switch (cat) {
+            case "frenos" -> "REP-002";
+            case "encendido" -> "REP-007";
+            case "embrague", "suspensión", "suspension" -> "REP-012";
+            case "aceites" -> "REP-005";
+            default -> "REP-001";
+        };
     }
 
     private String mapCategory(String crmCategory) {

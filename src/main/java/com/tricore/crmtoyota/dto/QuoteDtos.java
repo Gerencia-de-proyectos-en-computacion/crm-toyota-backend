@@ -40,8 +40,36 @@ public final class QuoteDtos {
 
             @NotEmpty(message = "La cotización debe incluir al menos un repuesto o servicio de mano de obra")
             @Valid
-            List<QuoteItemRequest> items
-    ) {}
+            List<QuoteItemRequest> items,
+
+            List<Long> excludedAutoLaborRateIds,
+
+            @DecimalMin(value = "0.00", message = "El monto de mano de obra no puede ser negativo")
+            BigDecimal manualLaborAmount
+    ) {
+        public QuoteUpsertRequest(
+                Long customerId,
+                Long vehicleId,
+                Integer mileageAtQuote,
+                BigDecimal discountPercent,
+                String notes,
+                List<QuoteItemRequest> items
+        ) {
+            this(customerId, vehicleId, mileageAtQuote, discountPercent, notes, items, List.of(), null);
+        }
+
+        public QuoteUpsertRequest(
+                Long customerId,
+                Long vehicleId,
+                Integer mileageAtQuote,
+                BigDecimal discountPercent,
+                String notes,
+                List<QuoteItemRequest> items,
+                List<Long> excludedAutoLaborRateIds
+        ) {
+            this(customerId, vehicleId, mileageAtQuote, discountPercent, notes, items, excludedAutoLaborRateIds, null);
+        }
+    }
 
     public record QuoteRejectRequest(
             @NotNull(message = "El motivo de rechazo es obligatorio")
@@ -88,6 +116,7 @@ public final class QuoteDtos {
             String licensePlate,
             String vehicleSummary,
             int mileageAtQuote,
+            BigDecimal manualLaborAmount,
             BigDecimal grossTotalIgv,
             BigDecimal discountPercent,
             BigDecimal discountAmount,

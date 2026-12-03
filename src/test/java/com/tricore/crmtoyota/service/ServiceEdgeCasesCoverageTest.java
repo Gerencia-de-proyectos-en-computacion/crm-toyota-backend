@@ -39,6 +39,7 @@ class ServiceEdgeCasesCoverageTest {
     @Autowired private ForecastDashboardService forecastDashboardService;
     @Autowired private DemandForecastRepository demandForecastRepository;
     @Autowired private MlModelRunRepository mlModelRunRepository;
+    @Autowired private StaffService staffService;
 
     @Test
     void automaticLaborAndCustomerFilters() {
@@ -48,6 +49,32 @@ class ServiceEdgeCasesCoverageTest {
                 BigDecimal.ZERO, null, List.of(oil, filter)), "recepcion");
         assertThat(quote.finalTotalIgv()).isEqualByComparingTo("410.00");
         assertThat(quote.items().stream().filter(QuoteItemResponse::automaticLabor).count()).isEqualTo(1);
+        Long autoRateId = quote.items().stream()
+                .filter(QuoteItemResponse::automaticLabor)
+                .findFirst()
+                .orElseThrow()
+                .laborRateId();
+
+        // Opt-out de mano de obra automática (venta solo repuesto para llevar)
+        var partOnly = quoteService.updateQuote(quote.id(), new QuoteUpsertRequest(1L, 1L, 39850,
+                BigDecimal.ZERO, null, List.of(oil, filter), List.of(autoRateId)), "recepcion");
+        assertThat(partOnly.finalTotalIgv()).isEqualByComparingTo("375.00");
+        assertThat(partOnly.items()).noneMatch(QuoteItemResponse::automaticLabor);
+
+        // Al sustituir repuesto en proforma con opt-out previo, no se reinyecta mano de obra automática
+        var substitutedPartOnly = quoteService.substitutePartInQuote(quote.id(),
+                new SubstitutePartRequest(1L, 2L, false), "recepcion");
+        assertThat(substitutedPartOnly.items()).noneMatch(QuoteItemResponse::automaticLabor);
+        assertThat(substitutedPartOnly.finalTotalIgv()).isEqualByComparingTo("366.00");
+
+        // Volver a guardar sin exclusiones restaura la mano de obra automática; luego sustituir la conserva
+        var restored = quoteService.updateQuote(quote.id(), new QuoteUpsertRequest(1L, 1L, 39850,
+                BigDecimal.ZERO, null, List.of(oil, new QuoteItemRequest(QuoteItemType.PART, 1L, null, 1))), "recepcion");
+        assertThat(restored.items().stream().filter(QuoteItemResponse::automaticLabor).count()).isEqualTo(1);
+        var substitutedWithAuto = quoteService.substitutePartInQuote(quote.id(),
+                new SubstitutePartRequest(1L, 2L, false), "recepcion");
+        assertThat(substitutedWithAuto.items().stream().filter(QuoteItemResponse::automaticLabor).count()).isEqualTo(1);
+
         var kit = new QuoteItemRequest(QuoteItemType.LABOR, null, 3L, 1);
         var withKit = quoteService.updateQuote(quote.id(), new QuoteUpsertRequest(1L, 1L, 39850,
                 BigDecimal.ZERO, null, List.of(oil, filter, kit)), "recepcion");
@@ -59,8 +86,53 @@ class ServiceEdgeCasesCoverageTest {
                 .isNotEmpty().allMatch(c -> c.documentNumber().startsWith("20"));
         assertThat(customerVehicleService.searchVehiclesForPos(null, CustomerType.NATURAL))
                 .isNotEmpty().allMatch(v -> !v.customerDocumentNumber().startsWith("20"));
+        assertThat(customerVehicleService.searchVehiclesForPos("inexistente-zzz", CustomerType.EMPRESA)).isEmpty();
         assertThat(quoteService.listQuotes(null, null, CustomerType.EMPRESA))
                 .isNotEmpty().allMatch(q -> q.customerDocumentNumber().startsWith("20"));
+
+        // Mano de obra manual en POS: permite S/ 0.00 (sin inyectar MO automática), permite > 0 y rechaza negativos
+        var manualZero = quoteService.createQuote(new QuoteUpsertRequest(1L, 1L, 39850,
+                BigDecimal.ZERO, null, List.of(oil), List.of(), BigDecimal.ZERO), "recepcion");
+        assertThat(manualZero.manualLaborAmount()).isEqualByComparingTo("0.00");
+        assertThat(manualZero.items()).noneMatch(QuoteItemResponse::automaticLabor);
+        assertThat(manualZero.finalTotalIgv()).isEqualByComparingTo("330.00");
+
+        var manualPositive = quoteService.updateQuote(manualZero.id(), new QuoteUpsertRequest(1L, 1L, 39850,
+                BigDecimal.ZERO, null, List.of(oil), List.of(), new BigDecimal("70.00")), "recepcion");
+        assertThat(manualPositive.manualLaborAmount()).isEqualByComparingTo("70.00");
+        assertThat(manualPositive.finalTotalIgv()).isEqualByComparingTo("400.00");
+        assertThat(manualPositive.whatsappUrl()).contains("Mano+de+obra");
+
+        assertThatThrownBy(() -> quoteService.createQuote(new QuoteUpsertRequest(1L, 1L, 39850,
+                BigDecimal.ZERO, null, List.of(oil), List.of(), new BigDecimal("-1.00")), "recepcion"))
+                .isInstanceOf(BusinessRuleException.class);
+
+        // Aprobación sin stock registrado cuando el trabajador confirma físicamente (allowWithoutStock=true)
+        var outOfStockQuote = quoteService.createQuote(new QuoteUpsertRequest(1L, 1L, 39850,
+                BigDecimal.ZERO, null, List.of(new QuoteItemRequest(QuoteItemType.PART, 6L, null, 1)), List.of(), BigDecimal.ZERO), "recepcion");
+        assertThatThrownBy(() -> quoteService.approveQuote(outOfStockQuote.id(), "recepcion"))
+                .isInstanceOf(com.tricore.crmtoyota.exception.InsufficientStockException.class);
+        var forcedApproved = quoteService.approveQuote(outOfStockQuote.id(), "recepcion", true);
+        assertThat(forcedApproved.status()).isEqualTo(QuoteStatus.APROBADA);
+
+        // Gestión de trabajadores ADMIN: crear, consultar ventas diarias, ingresos de almacén y eliminar
+        var newRec = staffService.createStaff(new com.tricore.crmtoyota.dto.StaffDtos.CreateStaffRequest(
+                "rec_nuevo", "Toyota2026!", "ana torres", "Caja 03", Role.RECEPCIONISTA));
+        assertThat(newRec.fullName()).isEqualTo("Ana Torres");
+        assertThat(staffService.listActiveStaff()).anyMatch(u -> u.username().equals("rec_nuevo"));
+
+        var dailySales = staffService.getReceptionistDailySales(2L, 14);
+        assertThat(dailySales.dailySeries()).hasSize(14);
+        assertThat(dailySales.totalSalesCount()).isGreaterThanOrEqualTo(1);
+
+        catalogInventoryService.replenishStock(new StockReplenishmentRequest(
+                1L, 5, "Proveedor Lima SAC", "FAC-001", new BigDecimal("30.00")), "almacen");
+        var warehouseLogs = staffService.listWarehouseActivity("almacen");
+        assertThat(warehouseLogs).isNotEmpty();
+        assertThat(warehouseLogs.get(0).workerFullName()).contains("Miguel");
+
+        staffService.deleteStaff(newRec.id(), "admin");
+        assertThat(staffService.listActiveStaff()).noneMatch(u -> u.username().equals("rec_nuevo"));
     }
 
     @Test

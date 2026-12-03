@@ -67,9 +67,13 @@ public class QuoteController {
     }
 
     @PostMapping("/{id}/approve")
-    @Operation(summary = "Aprobar cotización descontando stock atómicamente (409 con equivalentes si falta stock)")
-    public QuoteResponse approveQuote(@PathVariable Long id, Authentication auth) {
-        return quoteService.approveQuote(id, auth.getName());
+    @Operation(summary = "Aprobar cotización descontando stock atómicamente (409 con equivalentes si falta stock; opcional allowWithoutStock=true si hay físico no registrado)")
+    public QuoteResponse approveQuote(
+            @PathVariable Long id,
+            @RequestParam(defaultValue = "false") boolean allowWithoutStock,
+            Authentication auth
+    ) {
+        return quoteService.approveQuote(id, auth.getName(), allowWithoutStock);
     }
 
     @PostMapping("/{id}/substitute-part")

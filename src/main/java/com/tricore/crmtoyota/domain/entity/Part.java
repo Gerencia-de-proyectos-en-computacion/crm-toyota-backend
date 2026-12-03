@@ -45,7 +45,7 @@ public class Part {
     @Column(nullable = false)
     private boolean active = true;
 
-    @ManyToOne(fetch = FetchType.EAGER)
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "automatic_labor_rate_id")
     private LaborRate automaticLaborRate;
 

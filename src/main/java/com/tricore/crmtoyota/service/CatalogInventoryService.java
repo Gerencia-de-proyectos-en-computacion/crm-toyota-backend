@@ -55,7 +55,18 @@ public class CatalogInventoryService {
         String normalizedQuery = query != null ? query.trim().toLowerCase() : "";
         String normalizedCat = category != null && !category.equalsIgnoreCase("Todos") ? category.trim().toLowerCase() : "";
 
-        List<Part> allActive = partRepository.findByActiveTrueOrderByCategoryAscNameAsc();
+        List<Part> allActive = partRepository.findActiveCatalogWithDetails();
+        Map<String, List<Part>> stockedByOem = new HashMap<>();
+        for (Part activePart : allActive) {
+            if (activePart.getCurrentStock() > 0) {
+                stockedByOem
+                        .computeIfAbsent(activePart.getOemReferenceCode().toUpperCase(Locale.ROOT), ignored -> new ArrayList<>())
+                        .add(activePart);
+            }
+        }
+        Comparator<Part> byPriceAsc = Comparator.comparing(Part::getSalePriceIgv).thenComparing(Part::getId);
+        stockedByOem.values().forEach(list -> list.sort(byPriceAsc));
+
         List<PartResponse> results = new ArrayList<>();
 
         for (Part part : allActive) {
@@ -68,7 +79,7 @@ public class CatalogInventoryService {
             if (filterVehicle != null && !isCompatibleWithVehicle(part, filterVehicle)) {
                 continue;
             }
-            results.add(toPartResponse(part, ropByPart.get(part.getId()), ropByPart));
+            results.add(toPartResponse(part, ropByPart.get(part.getId()), ropByPart, stockedByOem));
         }
         return results;
     }
@@ -145,17 +156,34 @@ public class CatalogInventoryService {
     }
 
     @Transactional(readOnly = true)
-    public Optional<MaintenanceKitResponse> suggestKitForVehicle(String model, int currentMileageKm) {
-        List<MaintenanceKit> kits = maintenanceKitRepository.findByModelIgnoreCaseAndActiveTrueOrderByIntervalKmAsc(model);
-        if (kits.isEmpty()) {
+    public Map<String, List<MaintenanceKitResponse>> listActiveKitsGroupedByModel() {
+        Map<String, List<MaintenanceKitResponse>> grouped = new HashMap<>();
+        for (MaintenanceKitResponse kit : listKits()) {
+            grouped.computeIfAbsent(kit.model().toLowerCase(Locale.ROOT), ignored -> new ArrayList<>()).add(kit);
+        }
+        return grouped;
+    }
+
+    public static Optional<MaintenanceKitResponse> pickSuggestedKit(List<MaintenanceKitResponse> kits, int currentMileageKm) {
+        if (kits == null || kits.isEmpty()) {
             return Optional.empty();
         }
-        for (MaintenanceKit kit : kits) {
-            if (kit.getIntervalKm() >= currentMileageKm - 1500) {
-                return Optional.of(toKitResponse(kit));
+        for (MaintenanceKitResponse kit : kits) {
+            if (kit.intervalKm() >= currentMileageKm - 1500) {
+                return Optional.of(kit);
             }
         }
-        return Optional.of(toKitResponse(kits.getLast()));
+        return Optional.of(kits.getLast());
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<MaintenanceKitResponse> suggestKitForVehicle(String model, int currentMileageKm) {
+        List<MaintenanceKitResponse> kits = maintenanceKitRepository
+                .findByModelIgnoreCaseAndActiveTrueOrderByIntervalKmAsc(model)
+                .stream()
+                .map(this::toKitResponse)
+                .toList();
+        return pickSuggestedKit(kits, currentMileageKm);
     }
 
     @Transactional
@@ -281,10 +309,31 @@ public class CatalogInventoryService {
     }
 
     private PartResponse toPartResponse(Part part, Integer rop, Map<Long, Integer> ropMap) {
+        return toPartResponse(part, rop, ropMap, null);
+    }
+
+    private PartResponse toPartResponse(Part part, Integer rop, Map<Long, Integer> ropMap, Map<String, List<Part>> stockedByOem) {
         StockAlertLevel level = StockSemaphorePolicy.evaluate(part.getCurrentStock(), part.getMinStock(), rop);
-        List<EquivalentPartOption> equivalents = part.getCurrentStock() == 0
-                ? findAvailableEquivalents(part, 1, ropMap)
-                : findAvailableEquivalents(part, 1, ropMap);
+        List<EquivalentPartOption> equivalents;
+        if (stockedByOem != null) {
+            equivalents = stockedByOem
+                    .getOrDefault(part.getOemReferenceCode().toUpperCase(Locale.ROOT), List.of())
+                    .stream()
+                    .filter(eq -> !eq.getId().equals(part.getId()))
+                    .map(eq -> new EquivalentPartOption(
+                            eq.getId(),
+                            eq.getSku(),
+                            eq.getOemReferenceCode(),
+                            eq.getBrand(),
+                            eq.getName(),
+                            eq.getSalePriceIgv(),
+                            eq.getCurrentStock(),
+                            StockSemaphorePolicy.evaluate(eq.getCurrentStock(), eq.getMinStock(), ropMap.get(eq.getId()))
+                    ))
+                    .toList();
+        } else {
+            equivalents = findAvailableEquivalents(part, 1, ropMap);
+        }
         return new PartResponse(
                 part.getId(),
                 part.getSku(),

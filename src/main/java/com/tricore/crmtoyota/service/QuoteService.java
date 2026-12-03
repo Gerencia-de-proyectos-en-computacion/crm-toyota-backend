@@ -17,6 +17,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 public class QuoteService {
@@ -29,6 +31,7 @@ public class QuoteService {
     private final VehicleRepository vehicleRepository;
     private final PartRepository partRepository;
     private final LaborRateRepository laborRateRepository;
+    private final MaintenanceKitRepository maintenanceKitRepository;
     private final UserRepository userRepository;
     private final InventoryMovementRepository movementRepository;
     private final CatalogInventoryService catalogService;
@@ -40,6 +43,7 @@ public class QuoteService {
             VehicleRepository vehicleRepository,
             PartRepository partRepository,
             LaborRateRepository laborRateRepository,
+            MaintenanceKitRepository maintenanceKitRepository,
             UserRepository userRepository,
             InventoryMovementRepository movementRepository,
             CatalogInventoryService catalogService,
@@ -50,6 +54,7 @@ public class QuoteService {
         this.vehicleRepository = vehicleRepository;
         this.partRepository = partRepository;
         this.laborRateRepository = laborRateRepository;
+        this.maintenanceKitRepository = maintenanceKitRepository;
         this.userRepository = userRepository;
         this.movementRepository = movementRepository;
         this.catalogService = catalogService;
@@ -115,6 +120,11 @@ public class QuoteService {
 
     @Transactional
     public QuoteResponse approveQuote(Long id, String username) {
+        return approveQuote(id, username, false);
+    }
+
+    @Transactional
+    public QuoteResponse approveQuote(Long id, String username, boolean allowWithoutStock) {
         Quote quote = getQuoteEntity(id);
         if (quote.getStatus() != QuoteStatus.PENDIENTE) {
             throw new BusinessRuleException("Solo una cotización PENDIENTE puede pasar a APROBADA.");
@@ -150,7 +160,7 @@ public class QuoteService {
             }
         }
 
-        if (!conflicts.isEmpty()) {
+        if (!conflicts.isEmpty() && !allowWithoutStock) {
             throw new InsufficientStockException(quote.getQuoteNumber(), conflicts);
         }
 
@@ -158,16 +168,18 @@ public class QuoteService {
         for (Map.Entry<Long, Integer> entry : requiredByPartId.entrySet()) {
             Part part = partMap.get(entry.getKey());
             int delta = entry.getValue();
-            int remaining = part.getCurrentStock() - delta;
+            int deducted = Math.min(part.getCurrentStock(), delta);
+            int remaining = part.getCurrentStock() - deducted;
+            boolean lackedStock = part.getCurrentStock() < delta;
             part.setCurrentStock(remaining);
             partRepository.saveAndFlush(part);
 
             InventoryMovement mov = new InventoryMovement();
             mov.setPart(part);
             mov.setMovementType(MovementType.SALIDA_COTIZACION);
-            mov.setQuantityDelta(-delta);
+            mov.setQuantityDelta(-deducted);
             mov.setStockAfter(remaining);
-            mov.setReferenceDoc(quote.getQuoteNumber());
+            mov.setReferenceDoc(lackedStock ? quote.getQuoteNumber() + " (SIN STOCK REG.)" : quote.getQuoteNumber());
             mov.setPerformedBy(username);
             mov.setCreatedAt(now);
             movementRepository.save(mov);
@@ -184,8 +196,12 @@ public class QuoteService {
         if (quote.getStatus() != QuoteStatus.PENDIENTE) {
             throw new BusinessRuleException("Solo se pueden sustituir repuestos en cotizaciones PENDIENTES.");
         }
-        Part replacement = partRepository.findById(req.replacementPartId())
+        Part replacement = partRepository.findAllByIdWithAutomaticLabor(List.of(req.replacementPartId()))
+                .stream()
+                .findFirst()
                 .orElseThrow(() -> new ResourceNotFoundException("Repuesto sustituto no encontrado: " + req.replacementPartId()));
+
+        Set<Long> previouslyExcluded = detectExcludedAutoLaborRates(quote.getItems(), quote.getVehicle().getModel());
 
         boolean replacedAny = false;
         for (QuoteItem item : quote.getItems()) {
@@ -203,8 +219,12 @@ public class QuoteService {
             throw new BusinessRuleException("El repuesto indicado no forma parte de la proforma " + quote.getQuoteNumber());
         }
 
-        // Reconcile a substitution while retaining existing manual lines and their saved prices.
-        reconcileAutomaticLabor(quote.getItems(), quote.getVehicle().getModel());
+        // Reconcile a substitution while retaining existing manual lines, saved prices, and explicit opt-outs.
+        boolean usesManualLabor = quote.getManualLaborAmount() != null
+                && quote.getManualLaborAmount().compareTo(BigDecimal.ZERO) > 0;
+        if (!usesManualLabor && quote.getItems().stream().anyMatch(QuoteItem::isAutomaticLabor)) {
+            reconcileAutomaticLabor(quote.getItems(), quote.getVehicle().getModel(), previouslyExcluded);
+        }
         quote.getItems().forEach(item -> item.setQuote(quote));
         recalculateTotals(quote, quote.getDiscountPercent());
         quote.setUpdatedAt(OffsetDateTime.now());
@@ -283,10 +303,42 @@ public class QuoteService {
             );
         }
 
+        boolean manualLaborMode = req.manualLaborAmount() != null;
+        BigDecimal manualLabor = manualLaborMode ? req.manualLaborAmount() : BigDecimal.ZERO;
+        if (manualLabor.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessRuleException("El monto de mano de obra no puede ser negativo.");
+        }
+        manualLabor = manualLabor.setScale(2, RoundingMode.HALF_UP);
+
         if (req.mileageAtQuote() > vehicle.getCurrentMileageKm()) {
             vehicle.setCurrentMileageKm(req.mileageAtQuote());
             vehicleRepository.save(vehicle);
         }
+
+        Set<Long> partIds = new LinkedHashSet<>();
+        Set<Long> laborIds = new LinkedHashSet<>();
+        for (QuoteItemRequest ir : req.items()) {
+            if (ir.itemType() == QuoteItemType.PART) {
+                if (ir.partId() == null) {
+                    throw new BusinessRuleException("Todo ítem de tipo PART requiere partId.");
+                }
+                partIds.add(ir.partId());
+            } else {
+                if (ir.laborRateId() == null) {
+                    throw new BusinessRuleException("Todo ítem de tipo LABOR requiere laborRateId.");
+                }
+                laborIds.add(ir.laborRateId());
+            }
+        }
+
+        Map<Long, Part> partsById = partIds.isEmpty()
+                ? Map.of()
+                : partRepository.findAllByIdWithAutomaticLabor(partIds).stream()
+                        .collect(Collectors.toMap(Part::getId, Function.identity()));
+        Map<Long, LaborRate> laborRatesById = laborIds.isEmpty()
+                ? Map.of()
+                : laborRateRepository.findAllById(laborIds).stream()
+                        .collect(Collectors.toMap(LaborRate::getId, Function.identity()));
 
         List<QuoteItem> builtItems = new ArrayList<>();
         for (QuoteItemRequest ir : req.items()) {
@@ -294,22 +346,20 @@ public class QuoteService {
             qi.setItemType(ir.itemType());
             qi.setQuantity(ir.quantity());
             if (ir.itemType() == QuoteItemType.PART) {
-                if (ir.partId() == null) {
-                    throw new BusinessRuleException("Todo ítem de tipo PART requiere partId.");
+                Part part = partsById.get(ir.partId());
+                if (part == null) {
+                    throw new ResourceNotFoundException("Repuesto no encontrado: " + ir.partId());
                 }
-                Part part = partRepository.findById(ir.partId())
-                        .orElseThrow(() -> new ResourceNotFoundException("Repuesto no encontrado: " + ir.partId()));
                 qi.setPart(part);
                 qi.setItemCode(part.getSku());
                 qi.setDescription(part.getName() + " (" + part.getBrand().name() + ")");
                 qi.setUnitPriceIgv(part.getSalePriceIgv());
                 qi.setLineTotalIgv(part.getSalePriceIgv().multiply(BigDecimal.valueOf(ir.quantity())));
             } else {
-                if (ir.laborRateId() == null) {
-                    throw new BusinessRuleException("Todo ítem de tipo LABOR requiere laborRateId.");
+                LaborRate lr = laborRatesById.get(ir.laborRateId());
+                if (lr == null) {
+                    throw new ResourceNotFoundException("Tarifa de mano de obra no encontrada: " + ir.laborRateId());
                 }
-                LaborRate lr = laborRateRepository.findById(ir.laborRateId())
-                        .orElseThrow(() -> new ResourceNotFoundException("Tarifa de mano de obra no encontrada: " + ir.laborRateId()));
                 qi.setLaborRate(lr);
                 qi.setItemCode(lr.getCode());
                 qi.setDescription(lr.getServiceName());
@@ -319,40 +369,89 @@ public class QuoteService {
             builtItems.add(qi);
         }
 
+        Set<Long> excludedRates = req.excludedAutoLaborRateIds() == null
+                ? Set.of()
+                : req.excludedAutoLaborRateIds().stream().filter(Objects::nonNull).collect(Collectors.toSet());
+
         quote.setCustomer(customer);
         quote.setVehicle(vehicle);
         quote.setMileageAtQuote(req.mileageAtQuote());
+        quote.setManualLaborAmount(manualLabor);
         quote.setNotes(req.notes() != null ? req.notes().trim() : null);
-        reconcileAutomaticLabor(builtItems, vehicle.getModel());
+        if (!manualLaborMode) {
+            reconcileAutomaticLabor(builtItems, vehicle.getModel(), excludedRates);
+        }
         quote.replaceItems(builtItems);
         recalculateTotals(quote, discountPct);
         quote.setUpdatedAt(OffsetDateTime.now());
     }
 
-    private void reconcileAutomaticLabor(List<QuoteItem> items, String model) {
-        // Rebuild only derived lines. A manually added service covers the same rate.
+    private Set<Long> detectExcludedAutoLaborRates(List<QuoteItem> items, String model) {
+        Set<Long> presentLaborIds = new HashSet<>();
+        Set<Long> manualLaborIds = new HashSet<>();
+        boolean hasParts = false;
+        for (QuoteItem item : items) {
+            if (item.getPart() != null) {
+                hasParts = true;
+            }
+            if (item.getLaborRate() != null) {
+                presentLaborIds.add(item.getLaborRate().getId());
+                if (!item.isAutomaticLabor()) {
+                    manualLaborIds.add(item.getLaborRate().getId());
+                }
+            }
+        }
+        if (!hasParts) {
+            return Set.of();
+        }
+        Set<String> coveredOem = manualLaborIds.isEmpty()
+                ? Set.of()
+                : maintenanceKitRepository.findCoveredOemCodesByModelAndLaborRateIds(model, manualLaborIds);
+        Set<Long> excluded = new HashSet<>();
+        for (QuoteItem item : items) {
+            Part part = item.getPart();
+            if (part == null || coveredOem.contains(part.getOemReferenceCode().toUpperCase(Locale.ROOT))) {
+                continue;
+            }
+            LaborRate rate = part.getAutomaticLaborRate();
+            if (rate != null && rate.isActive() && !presentLaborIds.contains(rate.getId())) {
+                excluded.add(rate.getId());
+            }
+        }
+        return excluded;
+    }
+
+    private void reconcileAutomaticLabor(List<QuoteItem> items, String model, Set<Long> excludedAutoLaborRateIds) {
+        // Rebuild only derived lines. A manually added service covers the same rate, and explicit opt-outs skip derivation.
         Map<Long, QuoteItem> previous = new HashMap<>();
-        for (QuoteItem item : items) {
-            if (item.isAutomaticLabor() && item.getLaborRate() != null) {
-                previous.put(item.getLaborRate().getId(), item);
-            }
-        }
         Set<Long> charged = new HashSet<>();
+        boolean hasParts = false;
         for (QuoteItem item : items) {
-            if (!item.isAutomaticLabor() && item.getLaborRate() != null) charged.add(item.getLaborRate().getId());
-        }
-        Set<String> coveredOem = new HashSet<>();
-        for (var kit : catalogService.listKits()) {
-            if (kit.model().equalsIgnoreCase(model) && charged.contains(kit.laborRate().id())) {
-                for (var line : kit.parts()) coveredOem.add(line.oemReferenceCode().toUpperCase(Locale.ROOT));
+            if (item.getPart() != null) {
+                hasParts = true;
+            }
+            if (item.getLaborRate() != null) {
+                if (item.isAutomaticLabor()) {
+                    previous.put(item.getLaborRate().getId(), item);
+                } else {
+                    charged.add(item.getLaborRate().getId());
+                }
             }
         }
+        Set<String> coveredOem = (!charged.isEmpty() && hasParts)
+                ? maintenanceKitRepository.findCoveredOemCodesByModelAndLaborRateIds(model, charged)
+                : Set.of();
+
         List<QuoteItem> derived = new ArrayList<>();
         for (QuoteItem item : items) {
             Part part = item.getPart();
-            if (part == null || coveredOem.contains(part.getOemReferenceCode().toUpperCase(Locale.ROOT))) continue;
+            if (part == null || coveredOem.contains(part.getOemReferenceCode().toUpperCase(Locale.ROOT))) {
+                continue;
+            }
             LaborRate rate = part.getAutomaticLaborRate();
-            if (rate == null || !rate.isActive() || !charged.add(rate.getId())) continue;
+            if (rate == null || !rate.isActive() || excludedAutoLaborRateIds.contains(rate.getId()) || !charged.add(rate.getId())) {
+                continue;
+            }
             QuoteItem line = previous.get(rate.getId());
             if (line == null) {
                 line = new QuoteItem();
@@ -369,12 +468,14 @@ public class QuoteService {
         }
         items.removeIf(item -> item.isAutomaticLabor() && !derived.contains(item));
         for (QuoteItem item : derived) {
-            if (!items.contains(item)) items.add(item);
+            if (!items.contains(item)) {
+                items.add(item);
+            }
         }
     }
 
     private void recalculateTotals(Quote quote, BigDecimal discountPct) {
-        BigDecimal gross = BigDecimal.ZERO;
+        BigDecimal gross = quote.getManualLaborAmount() != null ? quote.getManualLaborAmount() : BigDecimal.ZERO;
         for (QuoteItem qi : quote.getItems()) {
             gross = gross.add(qi.getLineTotalIgv());
         }
@@ -445,6 +546,7 @@ public class QuoteService {
                 v.getLicensePlate(),
                 vehicleSummary,
                 q.getMileageAtQuote(),
+                q.getManualLaborAmount() != null ? q.getManualLaborAmount() : BigDecimal.ZERO,
                 q.getGrossTotalIgv(),
                 q.getDiscountPercent(),
                 q.getDiscountAmount(),
@@ -472,6 +574,9 @@ public class QuoteService {
         for (QuoteItem i : q.getItems()) {
             msg.append("  - ").append(i.getQuantity()).append("x ").append(i.getDescription())
                     .append(": S/ ").append(i.getLineTotalIgv()).append("\n");
+        }
+        if (q.getManualLaborAmount() != null && q.getManualLaborAmount().compareTo(BigDecimal.ZERO) > 0) {
+            msg.append("  - Mano de obra: S/ ").append(q.getManualLaborAmount()).append("\n");
         }
         msg.append("• *Total (inc. IGV 18%): S/ ").append(q.getFinalTotalIgv()).append("*\n")
                 .append("• Vigencia: ").append(q.getValidUntil()).append(" (7 días calendario).");
