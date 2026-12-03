@@ -69,7 +69,7 @@ class CrmToyotaFullFlowIntegrationTest {
         // 2. White-label settings public GET + ADMIN PUT + RECEPCIONISTA 403
         mockMvc.perform(get("/api/v1/workshop-settings"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.businessName").value("[Nombre del Taller Automotriz]"));
+                .andExpect(jsonPath("$.businessName").value("Surquillo Motors SAC"));
 
         var updateWs = new WorkshopSettingsUpdateRequest(
                 "Taller Piloto Toyota Lima",
