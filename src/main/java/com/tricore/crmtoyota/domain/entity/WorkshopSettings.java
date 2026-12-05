@@ -10,6 +10,9 @@ public class WorkshopSettings {
     @Id
     private Long id;
 
+    @Column(name = "tenant_id", nullable = false, unique = true)
+    private Long tenantId = 1L;
+
     @Column(name = "business_name", nullable = false, length = 150)
     private String businessName;
 
@@ -39,6 +42,8 @@ public class WorkshopSettings {
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
+    public Long getTenantId() { return tenantId; }
+    public void setTenantId(Long tenantId) { this.tenantId = tenantId; }
     public String getBusinessName() { return businessName; }
     public void setBusinessName(String businessName) { this.businessName = businessName; }
     public String getSlogan() { return slogan; }

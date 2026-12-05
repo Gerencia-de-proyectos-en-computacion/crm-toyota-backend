@@ -82,6 +82,9 @@ public class Quote {
     @Column(name = "closed_at")
     private OffsetDateTime closedAt;
 
+    @Column(name = "tenant_id", nullable = false)
+    private Long tenantId = 1L;
+
     @OneToMany(mappedBy = "quote", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
     private List<QuoteItem> items = new ArrayList<>();
 
@@ -135,6 +138,8 @@ public class Quote {
     public void setUpdatedAt(OffsetDateTime updatedAt) { this.updatedAt = updatedAt; }
     public OffsetDateTime getClosedAt() { return closedAt; }
     public void setClosedAt(OffsetDateTime closedAt) { this.closedAt = closedAt; }
+    public Long getTenantId() { return tenantId; }
+    public void setTenantId(Long tenantId) { this.tenantId = tenantId; }
     public List<QuoteItem> getItems() { return items; }
     public void setItems(List<QuoteItem> items) { this.items = items; }
 }

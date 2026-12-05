@@ -1,4 +1,4 @@
-# Modelo de Datos (`backend-crm` — Flyway V1–V7)
+# Modelo de Datos (`backend-crm` — Flyway V1–V8)
 
 Migraciones activas en `src/main/resources/db/migration/` y `src/main/java/db/migration/`:
 - `V1__init_schema.sql`: Esquema relacional 3FN + índices B-Tree + secuencia `quote_number_seq`.
@@ -8,6 +8,7 @@ Migraciones activas en `src/main/resources/db/migration/` y `src/main/java/db/mi
 - `V5__normalize_customer_names.java`: Normalización determinística de nombres y razones sociales existentes (`CustomerNameFormat`).
 - `V6__manual_labor_amount.sql`: Columna `quotes.manual_labor_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00` con restricción `CHECK (manual_labor_amount >= 0)` para el cobro manual de mano de obra desde mostrador.
 - `V7__anonymous_customer_and_multi_vehicle_seed.sql`: Perfil del sistema `Cliente Anónimo / Mostrador` (`ANON-000`) para ventas sin datos personales y segundo vehículo Toyota (`G7M-214`) para `Transportes Del Sur SAC` (demostración 1:N).
+- `V8__multi_tenant_platform.sql`: Tabla `tenants` (con `subscription_plan` `BASICO`/`PRO` y `status` `ACTIVO`/`SUSPENDIDO`), cuenta maestra `SUPER_ADMIN` (`superadmin`) y columna `tenant_id` indexada en `users`, `workshop_settings`, `customers`, `vehicles`, `quotes` e `inventory_movements` para aislamiento estricto por taller.
 
 ```mermaid
 erDiagram

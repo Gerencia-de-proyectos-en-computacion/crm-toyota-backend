@@ -1,6 +1,7 @@
 package com.tricore.crmtoyota.dto;
 
 import com.tricore.crmtoyota.domain.enums.Role;
+import com.tricore.crmtoyota.domain.enums.SubscriptionPlan;
 import jakarta.validation.constraints.NotBlank;
 import java.time.Instant;
 
@@ -20,6 +21,9 @@ public final class AuthDtos {
             String fullName,
             String stationLabel,
             Role role,
-            int maxDiscountPercent
+            int maxDiscountPercent,
+            Long tenantId,
+            String tenantName,
+            SubscriptionPlan subscriptionPlan
     ) {}
 }

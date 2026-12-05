@@ -44,3 +44,10 @@ Base URL local: `http://localhost:8080` | Swagger UI: `/swagger-ui.html` | OpenA
 - `DELETE /api/v1/staff/{id}` — Elimina trabajador sin historial o lo desactiva (`active=false`) si posee cotizaciones históricas.
 - `GET /api/v1/staff/receptionists/{id}/daily-sales?days=14` — Serie diaria de ventas (`APROBADA`/`CERRADA`) por recepcionista para gráfico visual.
 - `GET /api/v1/staff/warehouse-activity?username=` — Bitácora de ingresos de stock (`INGRESO_COMPRA`) indicando qué almacenero registró cada producto.
+
+## 08. Consola Plataforma SaaS (`SUPER_ADMIN`)
+- `GET /api/v1/platform/tenants` — KPIs globales de suscripciones (`ACTIVO`, `PRO`, `BASICO`, `SUSPENDIDO`) y listado de talleres registrados.
+- `POST /api/v1/platform/tenants` — Crea atómicamente un nuevo taller (`Tenant`), su configuración de marca blanca (`WorkshopSettings`), su cuenta `ADMIN` inicial y su perfil anónimo de mostrador (`ANON-XXX`).
+- `PUT /api/v1/platform/tenants/{id}` — Actualiza los datos comerciales del taller y su plan de suscripción (`BASICO` / `PRO`), sincronizando `WorkshopSettings`.
+- `PATCH /api/v1/platform/tenants/{id}/status` — Activa o suspende un taller; un taller `SUSPENDIDO` bloquea tanto nuevos inicios de sesión como tokens JWT activos (`403`).
+- `POST /api/v1/platform/tenants/{id}/reset-admin-password` — Restablece la contraseña de la cuenta `ADMIN` principal del taller.

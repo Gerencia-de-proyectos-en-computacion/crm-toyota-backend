@@ -157,7 +157,7 @@ class ServiceEdgeCasesCoverageTest {
 
         workshopSettingsRepository.deleteAll();
         var fallback = workshopSettingsService.getSettings();
-        assertThat(fallback.businessName()).isEqualTo("[Nombre del Taller Automotriz]");
+        assertThat(fallback.businessName()).isEqualTo("Surquillo Motors SAC");
 
         var recreated = workshopSettingsService.updateSettings(new WorkshopSettingsUpdateRequest(
                 "Taller Demo", "Lema Demo", "20123456789", "Calle 1", "999888777", null, null

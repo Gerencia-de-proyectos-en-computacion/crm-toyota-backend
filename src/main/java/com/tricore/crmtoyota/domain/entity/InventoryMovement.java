@@ -39,6 +39,9 @@ public class InventoryMovement {
     @Column(name = "performed_by", nullable = false, length = 60)
     private String performedBy;
 
+    @Column(name = "tenant_id", nullable = false)
+    private Long tenantId = 1L;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -60,6 +63,8 @@ public class InventoryMovement {
     public void setUnitCost(BigDecimal unitCost) { this.unitCost = unitCost; }
     public String getPerformedBy() { return performedBy; }
     public void setPerformedBy(String performedBy) { this.performedBy = performedBy; }
+    public Long getTenantId() { return tenantId; }
+    public void setTenantId(Long tenantId) { this.tenantId = tenantId; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
 }

@@ -36,6 +36,9 @@ public class Vehicle {
     @Column(name = "current_mileage_km", nullable = false)
     private Integer currentMileageKm;
 
+    @Column(name = "tenant_id", nullable = false)
+    private Long tenantId = 1L;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -57,6 +60,8 @@ public class Vehicle {
     public void setTrimVersion(String trimVersion) { this.trimVersion = trimVersion; }
     public Integer getCurrentMileageKm() { return currentMileageKm; }
     public void setCurrentMileageKm(Integer currentMileageKm) { this.currentMileageKm = currentMileageKm; }
+    public Long getTenantId() { return tenantId; }
+    public void setTenantId(Long tenantId) { this.tenantId = tenantId; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
 }

@@ -1,6 +1,7 @@
 package com.tricore.crmtoyota.security;
 
 import com.tricore.crmtoyota.config.CrmProperties;
+import com.tricore.crmtoyota.domain.entity.Tenant;
 import com.tricore.crmtoyota.domain.entity.User;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
@@ -26,14 +27,26 @@ public class JwtService {
     }
 
     public String generateToken(User user) {
+        return generateToken(user, null);
+    }
+
+    public String generateToken(User user, Tenant tenant) {
         Instant now = Instant.now();
         Instant exp = now.plus(expirationHours, ChronoUnit.HOURS);
-        return Jwts.builder()
+        var builder = Jwts.builder()
                 .subject(user.getUsername())
                 .claim("userId", user.getId())
                 .claim("role", user.getRole().name())
                 .claim("fullName", user.getFullName())
-                .claim("stationLabel", user.getStationLabel())
+                .claim("stationLabel", user.getStationLabel());
+        if (user.getTenantId() != null) {
+            builder.claim("tenantId", user.getTenantId());
+        }
+        if (tenant != null) {
+            builder.claim("tenantName", tenant.getBusinessName());
+            builder.claim("subscriptionPlan", tenant.getSubscriptionPlan().name());
+        }
+        return builder
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(exp))
                 .signWith(secretKey)

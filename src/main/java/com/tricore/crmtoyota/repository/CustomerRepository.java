@@ -10,7 +10,9 @@ import java.util.Optional;
 public interface CustomerRepository extends JpaRepository<Customer, Long> {
     Optional<Customer> findByDocumentNumber(String documentNumber);
     boolean existsByDocumentNumber(String documentNumber);
+    boolean existsByTenantIdAndDocumentNumber(Long tenantId, String documentNumber);
+    List<Customer> findByTenantIdOrderByIdDesc(Long tenantId);
 
-    @Query("SELECT c FROM Customer c WHERE LOWER(c.documentNumber) LIKE LOWER(CONCAT('%', :q, '%')) OR LOWER(c.fullName) LIKE LOWER(CONCAT('%', :q, '%')) ORDER BY c.id DESC")
-    List<Customer> search(@Param("q") String query);
+    @Query("SELECT c FROM Customer c WHERE c.tenantId = :tenantId AND (LOWER(c.documentNumber) LIKE LOWER(CONCAT('%', :q, '%')) OR LOWER(c.fullName) LIKE LOWER(CONCAT('%', :q, '%'))) ORDER BY c.id DESC")
+    List<Customer> searchByTenant(@Param("tenantId") Long tenantId, @Param("q") String query);
 }

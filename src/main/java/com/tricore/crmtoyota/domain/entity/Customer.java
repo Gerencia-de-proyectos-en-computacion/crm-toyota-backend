@@ -40,6 +40,9 @@ public class Customer {
     @Column(name = "consent_version", nullable = false, length = 25)
     private String consentVersion;
 
+    @Column(name = "tenant_id", nullable = false)
+    private Long tenantId = 1L;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -63,6 +66,8 @@ public class Customer {
     public void setDataConsentAt(OffsetDateTime dataConsentAt) { this.dataConsentAt = dataConsentAt; }
     public String getConsentVersion() { return consentVersion; }
     public void setConsentVersion(String consentVersion) { this.consentVersion = consentVersion; }
+    public Long getTenantId() { return tenantId; }
+    public void setTenantId(Long tenantId) { this.tenantId = tenantId; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
 }

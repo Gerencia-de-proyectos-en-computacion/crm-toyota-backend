@@ -11,6 +11,7 @@ import com.tricore.crmtoyota.exception.DuplicateResourceException;
 import com.tricore.crmtoyota.exception.ResourceNotFoundException;
 import com.tricore.crmtoyota.repository.CustomerRepository;
 import com.tricore.crmtoyota.repository.VehicleRepository;
+import com.tricore.crmtoyota.security.TenantContext;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -47,20 +48,24 @@ public class CustomerVehicleService {
 
     @Transactional(readOnly = true)
     public List<CustomerResponse> listCustomers(String query, CustomerType type) {
+        Long tenantId = TenantContext.resolveTenantId();
         List<Customer> rows = (query == null || query.isBlank())
-                ? customerRepository.findAll()
-                : customerRepository.search(query.trim());
+                ? customerRepository.findByTenantIdOrderByIdDesc(tenantId)
+                : customerRepository.searchByTenant(tenantId, query.trim());
         return rows.stream().filter(c -> type == null || type.matches(c)).map(this::toCustomerResponse).toList();
     }
 
     @Transactional
     public CustomerResponse createCustomer(CustomerRequest req) {
+        Long tenantId = TenantContext.resolveTenantId();
         validateConsentAndDocument(req);
         String doc = req.documentNumber().trim();
-        if (customerRepository.existsByDocumentNumber(doc)) {
+        if (customerRepository.existsByTenantIdAndDocumentNumber(tenantId, doc)
+                || customerRepository.existsByDocumentNumber(doc)) {
             throw new DuplicateResourceException("Ya existe un cliente registrado con " + req.documentType() + " " + doc);
         }
         Customer c = new Customer();
+        c.setTenantId(tenantId);
         c.setDocumentType(req.documentType());
         c.setDocumentNumber(doc);
         c.setFullName(CustomerNameFormat.normalize(req.fullName(), req.documentType() == DocumentType.RUC && doc.startsWith("20")));
@@ -76,8 +81,10 @@ public class CustomerVehicleService {
 
     @Transactional
     public CustomerResponse updateCustomer(Long id, CustomerRequest req) {
+        Long tenantId = TenantContext.resolveTenantId();
         validateConsentAndDocument(req);
         Customer c = customerRepository.findById(id)
+                .filter(existing -> tenantId.equals(existing.getTenantId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Cliente no encontrado: " + id));
         String doc = req.documentNumber().trim();
         if (!c.getDocumentNumber().equals(doc) && customerRepository.existsByDocumentNumber(doc)) {
@@ -97,9 +104,10 @@ public class CustomerVehicleService {
 
     @Transactional(readOnly = true)
     public List<VehicleResponse> searchVehiclesForPos(String query, CustomerType type) {
+        Long tenantId = TenantContext.resolveTenantId();
         List<Vehicle> vehicles = (query == null || query.isBlank())
-                ? vehicleRepository.findAllWithCustomer()
-                : vehicleRepository.quickPosLookup(query.trim());
+                ? vehicleRepository.findAllWithCustomerByTenant(tenantId)
+                : vehicleRepository.quickPosLookupByTenant(tenantId, query.trim());
         List<Vehicle> filtered = vehicles.stream()
                 .filter(v -> type == null || type.matches(v.getCustomer()))
                 .toList();
@@ -116,13 +124,16 @@ public class CustomerVehicleService {
 
     @Transactional
     public VehicleResponse createVehicle(VehicleRequest req) {
+        Long tenantId = TenantContext.resolveTenantId();
         Customer owner = customerRepository.findById(req.customerId())
+                .filter(c -> tenantId.equals(c.getTenantId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Cliente propietario no encontrado: " + req.customerId()));
         String plate = normalizeAndValidatePlate(req.licensePlate(), req.specialPlate());
         if (vehicleRepository.existsByLicensePlateIgnoreCase(plate)) {
             throw new DuplicateResourceException("Ya existe un vehículo registrado con la placa " + plate);
         }
         Vehicle v = new Vehicle();
+        v.setTenantId(tenantId);
         v.setCustomer(owner);
         v.setLicensePlate(plate);
         v.setSpecialPlate(req.specialPlate());
@@ -137,9 +148,12 @@ public class CustomerVehicleService {
 
     @Transactional
     public VehicleResponse updateVehicle(Long id, VehicleRequest req) {
+        Long tenantId = TenantContext.resolveTenantId();
         Vehicle v = vehicleRepository.findById(id)
+                .filter(existing -> tenantId.equals(existing.getTenantId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Vehículo no encontrado: " + id));
         Customer owner = customerRepository.findById(req.customerId())
+                .filter(c -> tenantId.equals(c.getTenantId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Cliente propietario no encontrado: " + req.customerId()));
         String plate = normalizeAndValidatePlate(req.licensePlate(), req.specialPlate());
         if (!v.getLicensePlate().equalsIgnoreCase(plate) && vehicleRepository.existsByLicensePlateIgnoreCase(plate)) {
